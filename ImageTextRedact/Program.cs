@@ -64,7 +64,10 @@ internal static class Program
                 Console.WriteLine($"{index + 1}. {Path.GetFileName(files[index])}");
             }
 
-            var processableFiles = files.Where(processor.IsProcessable).ToList();
+            var processableFiles = files
+                .Select((path, index) => new { Path = path, Number = index + 1 })
+                .Where(file => processor.IsProcessable(file.Path))
+                .ToList();
             Console.WriteLine($"Files available for processing: {processableFiles.Count}");
             if (processableFiles.Count == 0)
             {
@@ -73,13 +76,23 @@ internal static class Program
                 return 0;
             }
 
-            foreach (var sourceFile in processableFiles)
+            foreach (var file in processableFiles)
             {
                 cancellation.Token.ThrowIfCancellationRequested();
-                var redactPii = processor.IsTextFile(sourceFile)
-                    ? PromptForTextRedaction(Path.GetFileName(sourceFile))
-                    : PromptForImageProcessing(Path.GetFileName(sourceFile));
-                await processor.ProcessAsync(sourceFile, redactPii, cancellationToken: cancellation.Token);
+                var fileName = Path.GetFileName(file.Path);
+                var choice = processor.IsTextFile(file.Path)
+                    ? PromptForTextRedaction(file.Number, fileName)
+                    : PromptForImageProcessing(file.Number, fileName);
+                if (choice == ProcessingChoice.Skip)
+                {
+                    Console.WriteLine($"Skipped: {fileName}");
+                    continue;
+                }
+
+                await processor.ProcessAsync(
+                    file.Path,
+                    redactPii: choice == ProcessingChoice.Redact,
+                    cancellationToken: cancellation.Token);
             }
 
             return 0;
@@ -111,48 +124,65 @@ internal static class Program
         }
     }
 
-    private static bool PromptForImageProcessing(string fileName)
+    private static ProcessingChoice PromptForImageProcessing(int fileNumber, string fileName)
     {
         while (true)
         {
-            Console.Write($"{fileName}: [E]xtract text only or [R]edact PII too? ");
+            Console.Write($"{fileNumber}. {fileName}: [E]xtract, [R]edact, or [S]kip? ");
             var answer = ReadSelection();
             if (answer.Equals("e", StringComparison.OrdinalIgnoreCase) ||
                 answer.Equals("extract", StringComparison.OrdinalIgnoreCase))
             {
-                return false;
+                return ProcessingChoice.Extract;
             }
 
             if (answer.Equals("r", StringComparison.OrdinalIgnoreCase) ||
                 answer.Equals("redact", StringComparison.OrdinalIgnoreCase))
             {
-                return true;
+                return ProcessingChoice.Redact;
             }
 
-            Console.WriteLine("Please enter E or R.");
+            if (answer.Equals("s", StringComparison.OrdinalIgnoreCase) ||
+                answer.Equals("skip", StringComparison.OrdinalIgnoreCase))
+            {
+                return ProcessingChoice.Skip;
+            }
+
+            Console.WriteLine("Please enter E, R, or S.");
         }
     }
 
-    private static bool PromptForTextRedaction(string fileName)
+    private static ProcessingChoice PromptForTextRedaction(int fileNumber, string fileName)
     {
         while (true)
         {
-            Console.Write($"{fileName}: redact PII? [Y/N] ");
+            Console.Write($"{fileNumber}. {fileName}: [R]edact or [S]kip? ");
             var answer = ReadSelection();
-            if (answer.Equals("y", StringComparison.OrdinalIgnoreCase) ||
+            if (answer.Equals("r", StringComparison.OrdinalIgnoreCase) ||
+                answer.Equals("redact", StringComparison.OrdinalIgnoreCase) ||
+                answer.Equals("y", StringComparison.OrdinalIgnoreCase) ||
                 answer.Equals("yes", StringComparison.OrdinalIgnoreCase))
             {
-                return true;
+                return ProcessingChoice.Redact;
             }
 
-            if (answer.Equals("n", StringComparison.OrdinalIgnoreCase) ||
+            if (answer.Equals("s", StringComparison.OrdinalIgnoreCase) ||
+                answer.Equals("skip", StringComparison.OrdinalIgnoreCase) ||
+                answer.Equals("n", StringComparison.OrdinalIgnoreCase) ||
                 answer.Equals("no", StringComparison.OrdinalIgnoreCase))
             {
-                return false;
+                return ProcessingChoice.Skip;
             }
 
-            Console.WriteLine("Please enter Y or N.");
+            Console.WriteLine("Please enter R or S.");
         }
+    }
+
+    private enum ProcessingChoice
+    {
+        Extract,
+        Redact,
+        Skip
     }
 
     private static string ReadSelection()

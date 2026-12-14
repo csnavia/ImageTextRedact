@@ -47,13 +47,15 @@ Usage
 The app lists every top-level file in InputFolder and displays the total.
 Subdirectories are not traversed.
 
-Each supported file is processed separately. Images and PDFs prompt for:
+Each supported file is processed separately. Prompts include the file's number
+from the displayed list. Images and PDFs prompt for:
   E  Extract text only.
   R  Extract text and also create a PII-redacted copy.
+  S  Skip the file without Azure requests or output.
 
-Text files (.txt, .md, and .csv) prompt only whether to redact PII:
-  Y  Create a redacted copy using Azure AI Language.
-  N  Skip the file.
+Text files (.txt, .md, and .csv) prompt for:
+  R  Create a redacted copy using Azure AI Language.
+  S  Skip the file without output.
 
 Files matching OcrExtensions are sent to the Azure AI Document Intelligence
 prebuilt-read model. Files matching TextExtensions are read locally without an
