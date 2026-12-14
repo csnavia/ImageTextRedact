@@ -45,7 +45,7 @@ internal sealed class AzurePiiRedactionService
                 chunk,
                 language: "en",
                 cancellationToken: cancellationToken);
-            redacted.Append(response.Value.RedactedText);
+            redacted.Append(RedactEntities(chunk, response.Value));
         }
 
         var result = redacted.ToString();
@@ -55,6 +55,51 @@ internal sealed class AzurePiiRedactionService
         }
 
         return result;
+    }
+
+    private static string RedactEntities(string text, PiiEntityCollection entities)
+    {
+        var result = text;
+        foreach (var entity in entities.OrderByDescending(entity => entity.Offset))
+        {
+            var end = entity.Offset + entity.Length;
+            if (entity.Offset < 0 || end > result.Length || entity.Length <= 0)
+            {
+                continue;
+            }
+
+            var reason = string.IsNullOrWhiteSpace(entity.SubCategory)
+                ? entity.Category.ToString()
+                : entity.SubCategory;
+            var marker = $"[redacted_{ToSnakeCase(reason)}]";
+            result = string.Concat(result.AsSpan(0, entity.Offset), marker, result.AsSpan(end));
+        }
+
+        return result;
+    }
+
+    private static string ToSnakeCase(string value)
+    {
+        var normalized = new StringBuilder(value.Length + 4);
+        for (var index = 0; index < value.Length; index++)
+        {
+            var character = value[index];
+            if (char.IsLetterOrDigit(character))
+            {
+                if (index > 0 && char.IsUpper(character) && char.IsLower(value[index - 1]))
+                {
+                    normalized.Append('_');
+                }
+
+                normalized.Append(char.ToLowerInvariant(character));
+            }
+            else if (normalized.Length > 0 && normalized[^1] != '_')
+            {
+                normalized.Append('_');
+            }
+        }
+
+        return normalized.Length == 0 ? "pii" : normalized.ToString().Trim('_');
     }
 
     private static IEnumerable<string> ChunkText(string text)
