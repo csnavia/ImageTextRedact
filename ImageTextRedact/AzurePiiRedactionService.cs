@@ -5,6 +5,22 @@ using Azure.AI.TextAnalytics;
 using Azure.Core;
 using Azure.Identity;
 
+internal enum RedactionSource
+{
+    AzureAiLanguage,
+    PatternMatch
+}
+
+// Intentionally excludes the redacted value so reports do not leak sensitive text.
+internal sealed record RedactionFinding(
+    string Category,
+    RedactionSource Source,
+    double? Confidence,
+    int? Start,
+    int? Length);
+
+internal sealed record RedactionResult(string Text, IReadOnlyList<RedactionFinding> Findings);
+
 internal sealed class AzurePiiRedactionService
 {
     private const int MaximumRequestCharacters = 5000;
@@ -36,28 +52,41 @@ internal sealed class AzurePiiRedactionService
         return new AzurePiiRedactionService(new TextAnalyticsClient(endpoint, credential));
     }
 
-    public async Task<string> RedactAsync(string text, CancellationToken cancellationToken)
+    public async Task<RedactionResult> RedactAsync(string text, CancellationToken cancellationToken)
     {
+        var findings = new List<RedactionFinding>();
         var redacted = new StringBuilder(text.Length);
+        var chunkStart = 0;
         foreach (var chunk in ChunkText(text))
         {
             var response = await client.RecognizePiiEntitiesAsync(
                 chunk,
                 language: "en",
                 cancellationToken: cancellationToken);
-            redacted.Append(RedactEntities(chunk, response.Value));
+            redacted.Append(RedactEntities(chunk, response.Value, chunkStart, findings));
+            chunkStart += chunk.Length;
         }
 
         var result = redacted.ToString();
         foreach (var (pattern, replacement) in SupplementalPatterns)
         {
-            result = pattern.Replace(result, replacement);
+            var category = replacement.Trim('[', ']').Replace("REDACTED_", string.Empty).ToLowerInvariant();
+            result = pattern.Replace(result, _ =>
+            {
+                findings.Add(new RedactionFinding(category, RedactionSource.PatternMatch, null, null, null));
+                return replacement;
+            });
         }
 
-        return result;
+        findings.Sort((left, right) => (left.Start ?? int.MaxValue).CompareTo(right.Start ?? int.MaxValue));
+        return new RedactionResult(result, findings);
     }
 
-    private static string RedactEntities(string text, PiiEntityCollection entities)
+    private static string RedactEntities(
+        string text,
+        PiiEntityCollection entities,
+        int chunkStart,
+        List<RedactionFinding> findings)
     {
         var result = text;
         foreach (var entity in entities.OrderByDescending(entity => entity.Offset))
@@ -72,6 +101,12 @@ internal sealed class AzurePiiRedactionService
                 ? entity.Category.ToString()
                 : entity.SubCategory;
             var marker = $"[redacted_{ToSnakeCase(reason)}]";
+            findings.Add(new RedactionFinding(
+                ToSnakeCase(reason),
+                RedactionSource.AzureAiLanguage,
+                entity.ConfidenceScore,
+                chunkStart + entity.Offset,
+                entity.Length));
             result = string.Concat(result.AsSpan(0, entity.Offset), marker, result.AsSpan(end));
         }
 

@@ -36,6 +36,9 @@ internal static class Program
                 configuration["AzureDocumentIntelligence:UseManagedIdentity"],
                 out var configuredUseManagedIdentity) && configuredUseManagedIdentity;
             ValidateConfiguration(inputFolder, outputFolder, endpointText, out var endpoint);
+            var createRedactionReport = !bool.TryParse(
+                configuration["ImageProcessing:CreateRedactionReport"],
+                out var configuredCreateReport) || configuredCreateReport;
 
             if (PathsReferToSameDirectory(inputFolder!, outputFolder!))
             {
@@ -50,7 +53,8 @@ internal static class Program
                 ocrExtensions,
                 textExtensions,
                 ocrService,
-                piiRedactionService);
+                piiRedactionService,
+                createRedactionReport);
             var files = processor.GetFiles();
             Console.WriteLine($"Total files in input folder: {files.Count}");
             if (files.Count == 0)

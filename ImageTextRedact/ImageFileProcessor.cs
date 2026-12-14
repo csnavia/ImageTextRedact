@@ -1,5 +1,6 @@
 internal sealed class ImageFileProcessor
 {
+    private readonly bool createRedactionReport;
     private readonly HashSet<string> ocrExtensions;
     private readonly HashSet<string> textExtensions;
     private readonly string inputFolder;
@@ -13,8 +14,10 @@ internal sealed class ImageFileProcessor
         IEnumerable<string> ocrExtensions,
         IEnumerable<string> textExtensions,
         AzureDocumentOcrService ocrService,
-        AzurePiiRedactionService piiRedactionService)
+        AzurePiiRedactionService piiRedactionService,
+        bool createRedactionReport = true)
     {
+        this.createRedactionReport = createRedactionReport;
         this.inputFolder = inputFolder;
         this.outputFolder = outputFolder;
         this.ocrExtensions = NormalizeExtensions(ocrExtensions, nameof(ocrExtensions));
@@ -81,10 +84,59 @@ internal sealed class ImageFileProcessor
 
         var sourceName = Path.GetFileName(sourcePath);
         Console.WriteLine($"Sending {sourceName} text to Azure AI Language PII detection...");
-        var redactedText = await piiRedactionService.RedactAsync(extractedText, cancellationToken);
+        var redaction = await piiRedactionService.RedactAsync(extractedText, cancellationToken);
         var redactedPath = Path.Combine(outputFolder, $"{sourceName}_redacted.txt");
-        await File.WriteAllTextAsync(redactedPath, redactedText, cancellationToken);
+        await File.WriteAllTextAsync(redactedPath, redaction.Text, cancellationToken);
         Console.WriteLine($"Created: {redactedPath}");
+
+        if (createRedactionReport)
+        {
+            var reportPath = Path.Combine(outputFolder, $"{sourceName}_redaction_report.txt");
+            await File.WriteAllTextAsync(
+                reportPath,
+                BuildReport(sourceName, Path.GetFileName(redactedPath), redaction.Findings),
+                cancellationToken);
+            Console.WriteLine($"Created: {reportPath}");
+        }
+    }
+
+    private static string BuildReport(
+        string sourceName,
+        string redactedName,
+        IReadOnlyList<RedactionFinding> findings)
+    {
+        var report = new System.Text.StringBuilder();
+        report.AppendLine("Redaction Score Report");
+        report.AppendLine("======================");
+        report.AppendLine($"Source file: {sourceName}");
+        report.AppendLine($"Redacted output: {redactedName}");
+        report.AppendLine();
+        report.AppendLine("#   Category                 Detection source    Confidence  Location*");
+        for (var index = 0; index < findings.Count; index++)
+        {
+            var finding = findings[index];
+            var source = finding.Source == RedactionSource.AzureAiLanguage ? "Azure AI Language" : "Pattern match";
+            var confidence = finding.Confidence?.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) ?? "N/A";
+            var location = finding.Start is int start && finding.Length is int length
+                ? $"Characters {start}-{start + length - 1}"
+                : "N/A";
+            report.AppendLine(
+                $"{index + 1,-3} {finding.Category,-24} {source,-19} {confidence,-11} {location}");
+        }
+
+        var azureCount = findings.Count(finding => finding.Source == RedactionSource.AzureAiLanguage);
+        report.AppendLine();
+        report.AppendLine($"Total redactions: {findings.Count}");
+        report.AppendLine($"Azure-detected:   {azureCount}");
+        report.AppendLine($"Pattern-matched:  {findings.Count - azureCount}");
+        report.AppendLine();
+        report.AppendLine("* Locations are zero-based character ranges in the extracted text before redaction.");
+        report.AppendLine("  Pattern matches run after Azure redaction, so they have no location or confidence score.");
+        report.AppendLine();
+        report.AppendLine("Review the redacted output before sharing. Confidence scores apply only to Azure-detected");
+        report.AppendLine("entities; they do not measure whether all sensitive information was found.");
+        report.AppendLine("This report omits the redacted values but should still be treated as sensitive.");
+        return report.ToString();
     }
 
     private static HashSet<string> NormalizeExtensions(IEnumerable<string> extensions, string settingName)

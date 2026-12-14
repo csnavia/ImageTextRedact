@@ -19,6 +19,10 @@ Setup
                    image formats. Add extensions only when the Azure service
                    supports their file type; invalid service formats fail per file.
    TextExtensions  Extensions read directly as local UTF-8/Unicode text.
+   CreateRedactionReport
+                   true (default) writes a redaction report beside each
+                   redacted file; false disables it. Invalid values are
+                   treated as true.
 
    Extension values are case-insensitive; the leading dot is optional and is
    normalized. At least one list must be nonempty. The same extension cannot
@@ -67,9 +71,16 @@ workflow.
 For source image photo.jpg, the generated names are:
   photo.jpg_extracted.txt  Always written after a successful OCR request.
   photo.jpg_redacted.txt   Written only when R is selected.
+  photo.jpg_redaction_report.txt
+                           Written with the redacted file unless
+                           CreateRedactionReport is false. Lists each
+                           redaction's category, detection source (Azure or
+                           pattern match), Azure confidence, and location.
+                           It omits the redacted values.
 
 For source text file letter.txt, choosing Y writes only:
   letter.txt_redacted.txt
+  letter.txt_redaction_report.txt (unless disabled)
 
 The original extension remains in the output name to prevent collisions between
 files such as photo.jpg and photo.png. A re-run overwrites matching output files.
