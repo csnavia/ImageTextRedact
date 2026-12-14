@@ -23,6 +23,14 @@ internal static class Program
 
             var inputFolder = ResolvePath(configuration["ImageProcessing:InputFolder"]);
             var outputFolder = ResolvePath(configuration["ImageProcessing:OutputFolder"]);
+            var ocrExtensions = configuration.GetSection("ImageProcessing:OcrExtensions")
+                .GetChildren()
+                .Select(section => section.Value)
+                .OfType<string>();
+            var textExtensions = configuration.GetSection("ImageProcessing:TextExtensions")
+                .GetChildren()
+                .Select(section => section.Value)
+                .OfType<string>();
             var endpointText = configuration["AzureDocumentIntelligence:Endpoint"]?.Trim();
             var useManagedIdentity = bool.TryParse(
                 configuration["AzureDocumentIntelligence:UseManagedIdentity"],
@@ -39,6 +47,8 @@ internal static class Program
             var processor = new ImageFileProcessor(
                 inputFolder!,
                 outputFolder!,
+                ocrExtensions,
+                textExtensions,
                 ocrService,
                 piiRedactionService);
             var files = processor.GetFiles();
@@ -54,20 +64,19 @@ internal static class Program
                 Console.WriteLine($"{index + 1}. {Path.GetFileName(files[index])}");
             }
 
-            var processableFiles = files.Where(ImageFileProcessor.IsProcessable).ToList();
-            Console.WriteLine($"Files available for text extraction: {processableFiles.Count}");
+            var processableFiles = files.Where(processor.IsProcessable).ToList();
+            Console.WriteLine($"Files available for processing: {processableFiles.Count}");
             if (processableFiles.Count == 0)
             {
                 Console.WriteLine(
-                    "No supported files were found. Supported types: .txt, .md, .csv, .pdf, " +
-                    ".bmp, .heif, .jpeg, .jpg, .png, .tif, and .tiff.");
+                    $"No supported files were found. Configured extensions: {processor.SupportedExtensions}.");
                 return 0;
             }
 
             foreach (var sourceFile in processableFiles)
             {
                 cancellation.Token.ThrowIfCancellationRequested();
-                var redactPii = ImageFileProcessor.IsTextFile(sourceFile)
+                var redactPii = processor.IsTextFile(sourceFile)
                     ? PromptForTextRedaction(Path.GetFileName(sourceFile))
                     : PromptForImageProcessing(Path.GetFileName(sourceFile));
                 await processor.ProcessAsync(sourceFile, redactPii, cancellationToken: cancellation.Token);

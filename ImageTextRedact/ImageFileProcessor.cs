@@ -1,15 +1,7 @@
 internal sealed class ImageFileProcessor
 {
-    private static readonly HashSet<string> OcrExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".bmp", ".heif", ".jpeg", ".jpg", ".pdf", ".png", ".tif", ".tiff"
-    };
-
-    private static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".txt", ".md", ".csv"
-    };
-
+    private readonly HashSet<string> ocrExtensions;
+    private readonly HashSet<string> textExtensions;
     private readonly string inputFolder;
     private readonly string outputFolder;
     private readonly AzureDocumentOcrService ocrService;
@@ -18,27 +10,43 @@ internal sealed class ImageFileProcessor
     public ImageFileProcessor(
         string inputFolder,
         string outputFolder,
+        IEnumerable<string> ocrExtensions,
+        IEnumerable<string> textExtensions,
         AzureDocumentOcrService ocrService,
         AzurePiiRedactionService piiRedactionService)
     {
         this.inputFolder = inputFolder;
         this.outputFolder = outputFolder;
+        this.ocrExtensions = NormalizeExtensions(ocrExtensions, nameof(ocrExtensions));
+        this.textExtensions = NormalizeExtensions(textExtensions, nameof(textExtensions));
+        if (this.ocrExtensions.Count == 0 && this.textExtensions.Count == 0)
+        {
+            throw new ArgumentException("Configure at least one OCR or text extension.");
+        }
+
+        if (this.ocrExtensions.Overlaps(this.textExtensions))
+        {
+            throw new ArgumentException("OCR and text extension lists must not contain the same extension.");
+        }
+
         this.ocrService = ocrService;
         this.piiRedactionService = piiRedactionService;
     }
+
+    public string SupportedExtensions => string.Join(", ", ocrExtensions.Concat(textExtensions).Order());
 
     public IReadOnlyList<string> GetFiles() => Directory
         .EnumerateFiles(inputFolder, "*", SearchOption.TopDirectoryOnly)
         .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
         .ToList();
 
-    public static bool IsProcessable(string path)
+    public bool IsProcessable(string path)
     {
         var extension = Path.GetExtension(path);
-        return OcrExtensions.Contains(extension) || TextExtensions.Contains(extension);
+        return ocrExtensions.Contains(extension) || textExtensions.Contains(extension);
     }
 
-    public static bool IsTextFile(string path) => TextExtensions.Contains(Path.GetExtension(path));
+    public bool IsTextFile(string path) => textExtensions.Contains(Path.GetExtension(path));
 
     public async Task ProcessAsync(string sourcePath, bool redactPii, CancellationToken cancellationToken)
     {
@@ -77,5 +85,27 @@ internal sealed class ImageFileProcessor
         var redactedPath = Path.Combine(outputFolder, $"{sourceName}_redacted.txt");
         await File.WriteAllTextAsync(redactedPath, redactedText, cancellationToken);
         Console.WriteLine($"Created: {redactedPath}");
+    }
+
+    private static HashSet<string> NormalizeExtensions(IEnumerable<string> extensions, string settingName)
+    {
+        var normalized = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var configuredExtension in extensions)
+        {
+            var extension = configuredExtension.Trim();
+            if (extension.Length == 0)
+            {
+                continue;
+            }
+
+            if (extension.Contains('/') || extension.Contains('\\') || extension.Contains(".."))
+            {
+                throw new ArgumentException($"Invalid extension '{configuredExtension}' in {settingName}.");
+            }
+
+            normalized.Add(extension.StartsWith('.') ? extension : $".{extension}");
+        }
+
+        return normalized;
     }
 }
