@@ -1,65 +1,75 @@
-Azure Blob Storage console browser
-==================================
+Azure AI Document Intelligence OCR and PII redaction console app
+================================================================
 
 Setup
 -----
-1. In ImageTextRedact\appsettings.json, set:
-   AzureBlobStorage:ServiceUri = https://<account>.blob.core.windows.net
-   AzureBlobStorage:ContainerName = <existing-container-name>
-   Use the Blob service endpoint, not a portal URL, container URL, or SAS URL.
-   Settings are copied to the build/publish output and loaded from that location.
+1. Create an Azure AI Document Intelligence resource and copy its endpoint.
+   Set AzureDocumentIntelligence:Endpoint in ImageTextRedact\appsettings.json
+   to that HTTPS endpoint. Do not store an API key in source control.
 
-2. Sign in to Azure in Visual Studio with an identity that has the
-   Storage Blob Data Reader role on the container (or its storage account).
-   Management roles such as Contributor alone do not grant blob data access.
-   Allow time for new role assignments to propagate. Storage firewall/private
-   endpoint rules must also allow this computer to reach the storage account.
+2. Sign in locally using an identity available to DefaultAzureCredential, such
+   as Visual Studio or Azure CLI. Grant that identity the Cognitive Services
+   User role on the Document Intelligence resource. For Azure hosting, enable
+   managed identity, assign the role to it, and set UseManagedIdentity to true.
 
-   Local development uses developer credentials while excluding managed
-   identity probing, which keeps console startup responsive. For Azure
-   hosting, set AzureBlobStorage:UseManagedIdentity to true, enable a managed
-   identity, and grant it the same data-reader role. No keys or connection
-   strings are stored in the application. Do not put credentials in the JSON.
+3. Configure folders under ImageProcessing:
+   InputFolder   Folder containing files to list and images to OCR.
+   OutputFolder  Separate folder where generated text files are written.
 
-   If listing returns 403, assign Storage Blob Data Reader to the exact identity
-   shown in Visual Studio and wait for RBAC propagation. The account's Owner,
-   Contributor, or Storage Account Contributor roles do not grant blob reads.
+   Paths may be absolute or relative to the process working directory.
+   Environment variables such as %USERPROFILE% are expanded on Windows.
 
-3. Run with Visual Studio or, from the solution directory:
+4. Run with Visual Studio or, from the solution directory:
    dotnet run --project .\ImageTextRedact\ImageTextRedact.csproj
 
 Environment overrides (PowerShell)
 ----------------------------------
-$env:AzureBlobStorage__ServiceUri = 'https://<account>.blob.core.windows.net'
-$env:AzureBlobStorage__ContainerName = '<existing-container-name>'
-$env:AzureBlobStorage__UseManagedIdentity = 'false'
+$env:ImageProcessing__InputFolder = 'C:\path\to\input'
+$env:ImageProcessing__OutputFolder = 'C:\path\to\output'
+$env:AzureDocumentIntelligence__Endpoint = 'https://<resource>.cognitiveservices.azure.com/'
+$env:AzureDocumentIntelligence__UseManagedIdentity = 'false'
 
-Environment variables override JSON settings. Supply both environment values
-if appsettings.json is not present.
+Environment variables override appsettings.json. Environment variable names
+use double underscores in place of JSON section separators.
 
 Usage
 -----
-Answer Y to load files; N, Enter, or end of input exits without contacting Azure.
-The app counts all current blobs across all listing pages and displays the
-first five in Azure's blob-name order (including any virtual-directory prefix).
-Only those five names are retained in memory. Counting large containers can
-require multiple requests. The list is a snapshot; concurrent changes can
-cause a displayed file to become unavailable before it is selected.
+The app lists every top-level file in InputFolder and displays the total.
+Subdirectories are not traversed.
 
-Enter a displayed number to preview up to 1,000 decoded characters. You can
-select more files from the same list, or enter Q to quit. Ctrl+C cancels Azure
-operations. Invalid selections are prompted again; Azure/configuration/read
-failures are reported to stderr with a nonzero exit code.
+Each supported file is processed separately. Images and PDFs prompt for:
+  E  Extract text only.
+  R  Extract text and also create a PII-redacted copy.
 
-Previews are for text files: UTF-8 by default, with BOM detection for other
-supported encodings. Characters are counted as .NET UTF-16 code units. Binary
-files are not converted to text or processed with OCR. Preview reads use a
-small streaming buffer instead of downloading the entire blob. Empty files
-and empty containers are explicitly reported. This app never modifies blobs.
+Text files (.txt, .md, and .csv) prompt only whether to redact PII:
+  Y  Create a redacted copy using Azure AI Language.
+  N  Skip the file.
 
-References
-----------
-https://learn.microsoft.com/en-us/azure/storage/blobs/storage-quickstart-blobs-dotnet
-https://learn.microsoft.com/en-us/azure/storage/blobs/storage-blobs-list
-https://learn.microsoft.com/en-us/azure/storage/blobs/storage-blob-download
-https://learn.microsoft.com/en-us/dotnet/azure/sdk/authentication/credential-chains
+Images and PDFs are sent to the Azure AI Document Intelligence prebuilt-read
+model. Text files are read locally without an OCR request or extracted-file
+copy. Supported OCR extensions are .pdf, .bmp, .heif, .jpeg, .jpg, .png,
+.tif, and .tiff. Other listed files are left unchanged.
+
+For source image photo.jpg, the generated names are:
+  photo.jpg_extracted.txt  Always written after a successful OCR request.
+  photo.jpg_redacted.txt   Written only when R is selected.
+
+For source text file letter.txt, choosing Y writes only:
+  letter.txt_redacted.txt
+
+The original extension remains in the output name to prevent collisions between
+files such as photo.jpg and photo.png. A re-run overwrites matching output files.
+
+PII redaction uses Azure AI Language entity detection and also supplements it
+with structured patterns for email addresses, US Social Security numbers,
+payment-card-like digit sequences, US/Canada-style phone numbers, and IPv4
+addresses. Azure AI recognition is not a guarantee that every possible PII
+value was found; review sensitive output before sharing it.
+
+Azure errors, authentication failures, and local file errors are reported to
+stderr with a nonzero exit code. Ctrl+C cancels the current operation. Source
+images are never modified.
+
+Reference
+---------
+https://learn.microsoft.com/azure/ai-services/document-intelligence/quickstarts/get-started-sdks-rest-api
